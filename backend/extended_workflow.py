@@ -25,6 +25,43 @@ def candidate_rows(run,result):
 
 
 class ExtendedWorkflow(Workflow):
+    @staticmethod
+    def measurement_changes(cr, pr, now, then, aligned):
+        """Only visually reviewed alignment and comparable measurements differ."""
+        same_model = bool(cr['snapshot'].get('configuration')) and bool(cr['snapshot'].get('runtime',{}).get('weights_digest')) and cr['model_id']==pr['model_id'] and cr['snapshot'].get('configuration')==pr['snapshot'].get('configuration') and cr['snapshot'].get('runtime',{}).get('weights_digest')==pr['snapshot'].get('runtime',{}).get('weights_digest')
+        changes = {}
+        for field in ['diameter_mm','volume_mm3']:
+            x,y=now.get(field),then.get(field)
+            method_ok=field!='diameter_mm' or now.get('diameter_method')==then.get('diameter_method')
+            valid=aligned and same_model and now.get('kind')==then.get('kind') and method_ok and type(x) in {int,float} and type(y) in {int,float} and math.isfinite(x) and math.isfinite(y) and y>0
+            changes[field]={'status':'comparable' if valid else 'not_comparable','current':x,'prior':y,'delta':x-y if valid else None,'percent':100*(x-y)/y if valid else None,'limitation':'영상 정합·병변 연결·모델/측정법 확인이 필요하며 성장/악성 판정이 아닙니다.'}
+        return changes
+
+    def alignment_preview(self, identifier, z=None):
+        """Revalidate both runs instead of trusting a stale historical payload."""
+        from .longitudinal_view import preview_plane
+        row=self.row('longitudinal_versions',identifier);payload=json.loads(row['payload'])
+        registration=payload['registration']
+        if registration['status']!='manual_rigid_fit':
+            raise ValueError('영상에 적용할 수동 강체 기준점 정합을 먼저 저장해 주세요.')
+        return preview_plane(self.analysis,payload['current_run']['id'],payload['prior_run']['id'],registration['matrix_lps'],z)
+
+    def confirm_alignment(self, identifier, confirmed, note, reviewed_slices):
+        """Append a new version after explicit, source-bound image review."""
+        if confirmed is not True or not note.strip() or not reviewed_slices or len(reviewed_slices)>20:
+            raise ValueError('확인한 영상 단면과 정합 검토 근거가 필요합니다.')
+        row=self.row('longitudinal_versions',identifier);payload=json.loads(row['payload'])
+        previews=[self.alignment_preview(identifier,z) for z in sorted(set(reviewed_slices))]
+        if any(p['overlap_fraction']<=0 for p in previews):
+            raise ValueError('이전 영상과 겹치지 않는 단면은 정합 확인 근거로 사용할 수 없습니다.')
+        cr,cv=self.completed(payload['current_run']['id']);pr,pv=self.completed(payload['prior_run']['id'])
+        current={f['ref']:f for f in candidate_rows(cr,cv)};prior={f['ref']:f for f in candidate_rows(pr,pv)}
+        for link in payload['links']:
+            now,then=current[link['current_ref']],prior[link['prior_ref']]
+            link.update(current=now,prior=then,changes=self.measurement_changes(cr,pr,now,then,True))
+        payload['alignment_review']={'confirmed':True,'note':note,'reviewed_slices':sorted(set(reviewed_slices)),'source_hashes':previews[0]['source_hashes'],'scope':'사용자가 확인한 단면; 전체 호흡/변형 또는 진단 정확도 보장 아님'}
+        payload['parent_version_id']=identifier
+        return self.save('longitudinal_versions',row['current_study'],payload,identifier,prior_study=row['prior_study'])
     def save(self,table,study_id,payload,parent_id=None,prior_study=None):
         identifier=str(uuid4())
         with self.store.connect() as c:
@@ -96,14 +133,8 @@ class ExtendedWorkflow(Workflow):
             seen.add(key)
             if link.get('confirmed') is not True or not isinstance(link.get('reason'),str) or not link['reason'].strip(): raise ValueError('각 병변 연결의 사용자 확인과 근거가 필요합니다.')
             now,then=cands[key[0]],priors[key[1]];changes={}
-            same_model=cr['model_id']==pr['model_id'] and cr.get('snapshot',{}).get('configuration')==pr.get('snapshot',{}).get('configuration') and cr.get('snapshot',{}).get('runtime',{}).get('weights_digest')==pr.get('snapshot',{}).get('runtime',{}).get('weights_digest')
-            for field in ['diameter_mm','volume_mm3']:
-                x,y=now.get(field),then.get(field)
-                method_ok=(field!='diameter_mm' or now.get('diameter_method')==then.get('diameter_method'))
-                valid=registration['status']=='manual_rigid_fit' and same_model and now.get('kind')==then.get('kind') and method_ok and isinstance(x,(int,float)) and isinstance(y,(int,float)) and math.isfinite(x) and math.isfinite(y) and y>0
-                changes[field]={'status':'comparable' if valid else 'not_comparable','current':x,'prior':y,
-                                'delta':x-y if valid else None,'percent':100*(x-y)/y if valid else None,
-                                'limitation':'모델·측정법/수치 확인 필요. 변화 수치는 성장/악성 판정이 아닙니다.'}
+            # A fitted matrix alone is not visual registration acceptance.
+            changes=self.measurement_changes(cr,pr,now,then,False)
             rows.append({**link,'current':now,'prior':then,'changes':changes})
         payload={'current_study':current,'prior_study':prior,'days':days,'current_run':cr,'prior_run':pr,'registration':registration,'links':rows,'same_patient_user_confirmed':True,'clinical_validation':'not_evaluated'}
         return self.save('longitudinal_versions',study_id,payload,prior_study=prior_study)

@@ -2,7 +2,7 @@
 
 기준: REQUIREMENTS.md v0.9 / 갱신일: 2026-11-16
 
-현재 상태: 승인된 CT 중심 종합 검토·일괄 분석·소견 선택 경로를 구현·검증했다. 요구사항별 전체 완료 여부는 아래 증거로 구분한다.
+현재 상태: CT 중심 검토/매뉴얼 기본 흐름 검증 후 실사용성 점검에서 NFR-06 예외 결함을 확인해 검증을 재개방했다. 기본 회귀 통과와 예외 결함/임상 미평가를 구분한다.
 
 - 구현: 요구사항의 코드 및 동작 연결이 끝난 경우 체크.
 - 검증: 요구사항의 완료 기준을 확인하고 증거를 기록한 경우 체크.
@@ -60,7 +60,7 @@
 | NFR-03 | P0 | 데이터 영속성·백업·삭제 | 2, 10 | [x] | [x] | 검증 완료 | backend/app.py, backend/maintenance.py, backend/documents.py, backend/owned_process.py — 요청 출처/호스트/경로 보호·백업 해시/복원/롤백·범위/확인 삭제·중단 이동 복구/잠금 재시도·재시작 실패/소유 자식 관리; 운영 자료 자동 복원/삭제 없음; 증거: docs/verification/remaining.md |
 | NFR-04 | P0 | RTX 3080 10GB 자원 관리 | 2, 9, 10 | [x] | [x] | 검증 완료 | backend/analysis.py, backend/monai_worker.py, backend/qa_performance.py — 네 모델 순차/패치 처리·자식 종료 메모리 해제, OOM 주입 격리 및 512×512×128 합성 CT 자원 실측 모두 한도 내; 대표 실제 CT는 NFR-07 별도; 증거: docs/verification/remaining.md |
 | NFR-05 | P0 | 설치·재현성 | 2, 10 | [x] | [ ] | 부분 검증 | setup*.ps1, backend/*requirements-lock.txt, *runtime-lock.json — API 새 가상환경 설치/65개 회귀, 선택 런타임 고정 SHA 재검증 통과. 완전한 새 PC AI/영상 전체 재설치 인수 남음; docs/verification/remaining.md |
-| NFR-06 | P0 | 오류 격리·일관성 | 2, 9, 10 | [x] | [x] | 검증 완료 | backend/app.py, backend/maintenance.py, backend/documents.py, backend/owned_process.py — 요청 출처/호스트/경로 보호·백업 해시/복원/롤백·범위/확인 삭제·중단 이동 복구/잠금 재시도·재시작 실패/소유 자식 관리; 운영 자료 자동 복원/삭제 없음; 증거: docs/verification/remaining.md |
+| NFR-06 | P0 | 오류 격리·일관성 | 2, 9, 10 | [x] | [ ] | 재검증 필요 | 기존 오류/복구 기반 구현은 있으나 2026-11-16 실사용 검토에서 RR-01 중복 기동의 타 작업 상태 변경, RR-02 결과/CT/3D의 손상 마스크 처리 불일치 재현. 수정·회귀 미완료로 검증 재개방. 증거: docs/READINESS_REVIEW_2026-11-16.md, data/qa-review-20261116/backend-probes.json |
 | NFR-07 | P0 | 성능 기준 수립·측정 | 2, 9, 10 | [x] | [ ] | 부분 검증 | backend/qa_performance.py — 사전 기록 한도·512×512×128 합성 CT 네 모델 자원 실측 통과. 대표 실제 얇은 절편 조영 CT·뷰어 반응/허용 대기 기준 최종 인수 남음; docs/verification/remaining.md |
 | NFR-08 | P0 | Docker 없는 Windows 로컬 실행 | 2, 3, 10 | [x] | [x] | 검증 완료 | setup-imaging.ps1, backend/run_local.py — Windows 네이티브 Orthanc/OHIF 실행 및 실제 CT 연결; 증거: docs/verification/week2.md |
 | VAL-01 | P0 | 영상·측정 검증 | 9 | [x] | [x] | 검증 완료 | backend/test_geometry.py, backend/test_analysis.py, backend/test_findings.py, Edge 3종 — 지원 입력의 좌표/좌우/거리/HU/부피/장경·리샘플 복원·3D 공간 회귀, 사전 오차와 결과 기록. 임상 성능/오차는 VAL-05로 별도; 증거: docs/verification/week2.md, week3.md, week4.md |
@@ -76,7 +76,7 @@
 ## 현재 집계
 
 - 전체 요구사항: 59개
-- P0: 52개 / 검증 완료 49 (94.2%) / 전체 검증 대기 3: UI-01·NFR-05·NFR-07
+- P0: 52개 / 검증 완료 48 (92.3%) / 전체 검증 대기 4: UI-01·NFR-05·NFR-06·NFR-07
 - P1: 4개 / 구현·검증 완료 2 / 부분·제한 구현 2
 - 조건부: 3개 / 전체 구현·검증 완료 0 / 선행 조건·실제 평가 대기 3
 
@@ -118,3 +118,5 @@
 2026-11-16 UI-07 인수: MAN-01~03 3/3. 실제 사용자 매뉴얼/앱 링크·로컬 오프라인·인쇄 표시·목차/키보드/해상도, 빌드·Edge 6개(신규 2개) 통과·운영 HTML 제공 확인. 전체 59개/P0 52개 중 49개(94.2%) 검증. 근거: docs/verification/user-manual.md. 기존 미완료 항목 유지.
 
 2026-11-16 UI-07/UI-05 페이지 개선 추가 인수: public/user-manual.html, tests/ct-review/manual.spec.ts — 선택한 한 장만 표시·이전/다음·페이지 번호·브라우저 이력·오프라인·현재 장 인쇄·초점/스크롤/모바일 접기. 초기 Tab 순서 수정 뒤 Edge 2개 7.8초·빌드·운영 제공 통과. MPG-01~03 3/3, 전체 P0 49/52 유지. 증거 docs/verification/user-manual.md 후속 기록.
+
+2026-11-16 실사용성 검토: REV-01~03 3/3. 현재 커밋 fb6dbf1의 Python 80개/관련 Edge 6개 회귀 통과와 별개로 RR-01 중복 기동·RR-02 손상 마스크 처리 불일치·RR-03 저장 전 초안 소실 재현. NFR-06 검증을 재개방해 현재 P0 **48/52=92.3%**로 보정(기존 49/52 기록은 과거 기준 유지). RR-03은 UI-05/06·CMP-04 사용성 보강 대상으로 기록하며 저장된 기록 복원 인수와 구별한다. 원본/운영 작업 변경 없음. 근거 docs/READINESS_REVIEW_2026-11-16.md. 수정/남은 기능 개발은 아직 수행하지 않음.

@@ -113,6 +113,18 @@ def verify_backup(path):
 
 
 def restore_backup(store,identifier,confirmation,check_ports=True):
+    """Acquire the same workspace ownership as the API before offline restore.
+
+    Port checks alone cannot protect an API started on a custom port. The lock
+    prevents moving its database even when it has no active analysis jobs.
+    """
+    from .workspace_lock import WorkspaceLock
+    if confirmation!='RESTORE '+identifier: raise ValueError('백업 식별자를 포함한 복원 확인이 필요합니다.')
+    with WorkspaceLock(store.root):
+        return _restore_owned(store,identifier,confirmation,check_ports)
+
+
+def _restore_owned(store,identifier,confirmation,check_ports=True):
     """Offline restore into managed directories, with rollback of replaced data.
 
     This is CLI-only: both app and native imaging must be stopped. Existing data

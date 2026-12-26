@@ -1,5 +1,8 @@
 """Synthetic-only report/comparison/review/export and provenance tests."""
 import json
+import hashlib
+import numpy as np
+import nibabel as nib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -11,6 +14,31 @@ from .report_parser import extract_report
 from .storage import Store
 
 HEADERS={'X-Workspace-Request':'1'}
+
+
+def write_metadata_fixture_artifacts(folder, result):
+    """Give parser/comparison fixtures real, hash-bound local file artifacts.
+
+    These deliberately small arrays are not neural network outputs or spatial
+    measurement tests. Real geometry/quantification tests use dedicated masks.
+    """
+    shape = [5, 5, 4]
+    affine = np.diag([-1., -1., 1., 1.]); affine[:3, 3] = [-9, -19, 29]
+    source = result['source']
+    # Preserve a deliberately changed first hash in cross-input rejection tests.
+    first_hash = source['sources'][0]['sha256']
+    source['sources'] = [{'instance_id':'synthetic-instance' if z==1 else f'synthetic-instance-{z}',
+                          'sha256':first_hash if z==0 else '0'*64} for z in range(shape[2])]
+    source.update(geometry={'shape_xyz':shape}, affine_ras=affine.tolist())
+    nib.save(nib.Nifti1Image(np.zeros(shape, dtype=np.float32), affine), folder/'input.nii.gz')
+    source['input_sha256'] = hashlib.sha256((folder/'input.nii.gz').read_bytes()).hexdigest()
+    labels = np.full(shape, 2 if result['model_id']=='lung_nodules' else 0, dtype=np.uint8)
+    np.save(folder/'labels.npy', labels, allow_pickle=False)
+    result.update(shape_xyz=shape, labels_sha256=hashlib.sha256((folder/'labels.npy').read_bytes()).hexdigest())
+    result.pop('components_sha256', None)
+    (folder/'source.json').write_text(json.dumps(source), encoding='utf-8')
+    (folder/'result.json').write_text(json.dumps(result,ensure_ascii=False), encoding='utf-8')
+    (folder/'metrics.json').write_text('{}', encoding='utf-8')
 
 
 def seed_workflow(store):
@@ -30,8 +58,8 @@ def seed_workflow(store):
         result={'series_id':series,'study_id':study,'model_id':model,'findings':[finding] if model=='lung_nodules' else [],
                 'finding_status':'candidates_present' if model=='lung_nodules' else 'no_candidates',
                 'source':{'sources':[{'instance_id':'synthetic-instance','sha256':'0'*64}]},'limitations':['Synthetic fixture, not model prediction']}
-        (folder/'result.json').write_text(json.dumps(result,ensure_ascii=False),encoding='utf-8');(folder/'metrics.json').write_text('{}')
-        with store.connect() as c:c.execute("INSERT INTO analysis_runs(id,series_id,model_id,status,stage,snapshot) VALUES (?,?,?,'completed','completed','{}')",(rid,series,model))
+        write_metadata_fixture_artifacts(folder, result)
+        with store.connect() as c:c.execute("INSERT INTO analysis_runs(id,series_id,model_id,status,stage,snapshot) VALUES (?,?,?,'completed','completed',?)",(rid,series,model,json.dumps({"configuration":{"version":"synthetic-measurement"},"runtime":{"weights_digest":"0"*64}})))
         runs.append(rid)
     return study,series,runs
 
@@ -106,6 +134,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('NOT growth',delta['interpretation'])
         review={'target_type':'finding','target_id':edge['candidate_ref'],'decision':'deferred','note':'합성 검토 메모','question':'이 측정법 차이는?'}
         self.assertEqual(self.client.post(f'/api/studies/{self.study}/reviews',headers=HEADERS,json=review).status_code,201)
+        self.client.__exit__(None,None,None)  # A restart closes the first owner.
         with TestClient(create_app(self.root,analysis_enabled=False),base_url='http://127.0.0.1:8000') as restarted:
             self.assertEqual(restarted.get(f'/api/studies/{self.study}/reviews').json()['items'][0]['note'],'합성 검토 메모')
             self.assertEqual(len(restarted.get(f'/api/studies/{self.study}/comparisons').json()['items']),2)

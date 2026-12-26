@@ -20,6 +20,7 @@ from .analysis_runtime import AI_PYTHON, ROOT, CONFIGURATION, CONFIGURATIONS, in
 from .analysis_volume import convert_source, eligible, source_digest
 from .geometry import GeometryError, validate_series
 from .workflow import audit
+from .artifacts import ArtifactValidator
 
 ERRORS = {'out_of_memory': 'GPU 메모리가 부족합니다. 다른 GPU 작업을 종료하고 새 실행을 시도해 주세요.',
           'inference_failed': '모델 실행 또는 출력 검증에 실패했습니다. 정상 결과로 취급하지 않습니다.'}
@@ -36,6 +37,11 @@ class AnalysisManager:
         # Surface generation can be CPU/memory intensive. Serialize and cache it
         # independently of the single-GPU inference queue, without re-running AI.
         self.surface_lock = threading.Lock()
+        # Shutdown only affects runs this manager actually submitted. A rejected
+        # duplicate app has an empty set and must not touch the owner's jobs.
+        self.owned_runs = set()
+        self.ownership_lock = threading.Lock()
+        self.artifacts = ArtifactValidator()
 
     def directory(self, run_id):
         if not re.fullmatch(r'[0-9a-f-]{36}', run_id):
@@ -101,6 +107,8 @@ class AnalysisManager:
                 c.execute('UPDATE integrated_batch_models SET run_id=? WHERE batch_id=? AND model_id=?', (rid, batch_id, model_id))
             study=c.execute('SELECT study_id FROM series WHERE id=?',(series_id,)).fetchone()[0]
             audit(c,'analysis_queued',rid,study,{'model_id':model_id,'configuration_version':CONFIGURATIONS[model_id]['version']})
+        with self.ownership_lock:
+            self.owned_runs.add(rid)
         try:
             self.pool.submit(self.execute, rid)
         except RuntimeError as exc:
@@ -183,6 +191,13 @@ class AnalysisManager:
             json.loads((folder / 'metrics.json').read_text())
             if result['series_id'] != self.get(rid)['series_id']:
                 raise GeometryError('출력의 원본 시리즈가 일치하지 않습니다.')
+            manifest = self.artifacts.capture(folder, result)
+            # Store the independent JSON/input/output manifest before publishing
+            # completed. Cancellation still wins in update's status predicate.
+            snapshot = self.get(rid)['snapshot']
+            snapshot['artifact_manifest'] = manifest
+            with self.store.connect() as c:
+                c.execute('UPDATE analysis_runs SET snapshot=? WHERE id=? AND status IN (\'queued\',\'running\')', (json.dumps(snapshot), rid))
             self.update(rid, 'completed', 'completed')
         except Exception as exc:
             message = str(exc) if isinstance(exc, GeometryError) else ERRORS['inference_failed']
@@ -203,6 +218,12 @@ class AnalysisManager:
             raise GeometryError('결과 시리즈 연결이 일치하지 않습니다.')
         if result.get('model_id', 'total') != row['model_id']:
             raise GeometryError('결과 모델 연결이 일치하지 않습니다.')
+        # The same gate protects summary, slices, surfaces and snapshot creation.
+        # No consumer may display stale statistics alongside a changed mask.
+        try:
+            self.artifacts.validate(folder, result, row['snapshot'].get('artifact_manifest'))
+        except (KeyError, ValueError, TypeError, OSError) as exc:
+            raise GeometryError('분석 파일의 원본/해시/격자 검증에 실패했습니다. 정상 결과로 취급하지 않습니다.') from exc
         return {**result, 'model_id': row['model_id'], 'run_id': rid, 'snapshot': row['snapshot'],
                 'metrics': json.loads((folder / 'metrics.json').read_text())}
 
@@ -217,7 +238,9 @@ class AnalysisManager:
         if not 0 <= z < result['shape_xyz'][2]:
             raise GeometryError('슬라이스가 분석 범위를 벗어났습니다.')
         folder = self.directory(rid)
-        hu = np.asanyarray(nib.load(folder / 'input.nii.gz').dataobj)[:, :, z].T
+        # Slice the proxy before materializing: a single CT plane must not
+        # allocate a complete full-chest float32 volume on every wheel event.
+        hu = np.asanyarray(nib.load(folder / 'input.nii.gz').dataobj[:, :, z]).T
         labels = np.load(folder / 'labels.npy', mmap_mode='r', allow_pickle=False)[:, :, z].T
         component_path = folder / 'components.npy'
         components = np.load(component_path, mmap_mode='r', allow_pickle=False)[:, :, z].T if component_path.exists() else None
@@ -263,5 +286,7 @@ class AnalysisManager:
     def close(self):
         self.closed.set()
         self.pool.shutdown(wait=True, cancel_futures=True)
-        with self.store.connect() as c:
-            c.execute("UPDATE analysis_runs SET status='failed',stage='interrupted',error='앱 종료로 중단되었습니다.',finished_at=CURRENT_TIMESTAMP WHERE status IN ('queued','running')")
+        with self.ownership_lock:
+            owned = list(self.owned_runs)
+        for rid in owned:
+            self.update(rid, 'failed', 'interrupted', '앱 종료로 중단되었습니다.')

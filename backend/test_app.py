@@ -36,6 +36,7 @@ class WorkspaceTests(unittest.TestCase):
     def test_preferences_survive_recreation(self):
         response = self.client.put('/api/preferences', json={'show_structure': False}, headers={'X-Workspace-Request':'1'})
         self.assertEqual(response.status_code, 200)
+        self.client.__exit__(None,None,None)  # Recreate after releasing ownership.
         with TestClient(create_app(self.path), base_url='http://127.0.0.1:8000') as restarted:
             self.assertFalse(restarted.get('/api/preferences').json()['show_structure'])
 

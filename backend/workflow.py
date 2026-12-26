@@ -197,6 +197,11 @@ class Workflow:
         study=self.row('studies',study_id)
         comparison=self.comparison(comparison_id) if comparison_id else None
         if comparison and comparison['study_id']!=study_id: raise ValueError('다른 검사의 대조입니다.')
+        if comparison:
+            # A newly created snapshot must not treat a historical comparison's
+            # once-completed runs as current evidence after artifact corruption.
+            for run in comparison['payload']['runs']:
+                self.analysis.result(run['run_id'])
         with self.store.connect() as c:
             reports=[dict(r) for r in c.execute('SELECT * FROM report_versions WHERE study_id=? ORDER BY created_at,rowid', (study_id,))]
             runs=[dict(r) for r in c.execute('SELECT a.* FROM analysis_runs a JOIN series s ON s.id=a.series_id WHERE s.study_id=? ORDER BY a.created_at,a.rowid', (study_id,))]
@@ -205,6 +210,18 @@ class Workflow:
             model_comparisons=[{**dict(r),'payload':json.loads(r['payload'])} for r in c.execute('SELECT * FROM model_comparison_versions WHERE study_id=? ORDER BY created_at DESC,rowid DESC',(study_id,))]
             longitudinal=[{**dict(r),'payload':json.loads(r['payload'])} for r in c.execute('SELECT * FROM longitudinal_versions WHERE current_study=? ORDER BY created_at DESC,rowid DESC',(study_id,))]
         for report in reports:report['document_id']=accepted.get(report['id'])
+        for version in [*model_comparisons,*longitudinal]:
+            item=version['payload']
+            try:
+                identifiers=([run.get('id',run.get('run_id')) for run in item['runs']] if 'runs' in item else
+                             [item['current_run']['id'],item['prior_run']['id']])
+                for identifier in identifiers:self.analysis.result(identifier)
+                version['integrity_status']='verified_at_snapshot'
+            except (ValueError,KeyError,OSError):
+                # Preserve immutable historical content in JSON with an explicit
+                # current-verification failure; the reader/PDF must not present
+                # its measurements as freshly verified current results.
+                version['integrity_status']='not_currently_verified'
         payload={'schema_version':'chest-review-1','study':{k:study[k] for k in ['id','study_date','description']},
                  'report_sources':reports,'source_documents':documents,'comparison':comparison,'user_reviews':self.reviews(study_id),
                  'model_comparisons':model_comparisons,'longitudinal_reviews':longitudinal,

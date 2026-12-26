@@ -124,6 +124,7 @@ class IntakeTests(unittest.TestCase):
     def test_restart_recovers_jobs_and_staging(self):
         jid = self.start()
         (self.path/'staging'/'managed.part').write_bytes(b'partial')
+        self.client.__exit__(None,None,None)  # Simulate restart, not a second owner.
         with TestClient(create_app(self.path), base_url='http://127.0.0.1:8000') as restarted:
             jobs = restarted.get('/api/imports').json()['items']
             self.assertEqual(jobs[0]['id'], jid)
@@ -150,6 +151,7 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"/api/studies/{b['id']}/reports").json()['items'],[])
         self.assertEqual(self.client.post(path,headers=HEADERS,json={'source':'hospital_transcription','text':'   '}).status_code,422)
         self.assertEqual(self.client.post('/api/studies/not-found/reports',headers=HEADERS,json={'source':'personal_note','text':'hello'}).status_code,404)
+        self.client.__exit__(None,None,None)
         with TestClient(create_app(self.path),base_url='http://127.0.0.1:8000') as restarted:
             self.assertEqual(len(restarted.get(path).json()['items']),2)
 

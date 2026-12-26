@@ -20,6 +20,7 @@ import ReviewWorkspace, { ComparisonOverview } from './ReviewWorkspace';
 import UtilityWorkspace from './UtilityWorkspace';
 import ExtendedWorkspace from './ExtendedWorkspace';
 import IntegratedReview from './IntegratedReview';
+import { CandidateDraftProvider } from './CandidateDrafts';
 
 // Three.js is local and loaded only when the 3D area is enabled. This keeps
 // initial intake/report rendering independent of a WebGL-capable browser.
@@ -160,7 +161,7 @@ export default function App() {
     <List aria-label="작업 메뉴" sx={{flex:1,minHeight:0,overflowY:'auto',py:0}}>{menus.map(item=><ListItemButton key={item.id} selected={menu===item.id} aria-current={menu===item.id?'page':undefined} onClick={()=>navigate(item.id)} sx={{borderRadius:1.5,mb:.4,py:.7,transition:'none','&.Mui-selected.Mui-focusVisible':{bgcolor:'primary.dark',color:'primary.contrastText',outline:'2px solid',outlineColor:'primary.light',outlineOffset:1},'&.Mui-selected':{bgcolor:'primary.main',color:'primary.contrastText','&:hover':{bgcolor:'primary.dark'},'& .MuiListItemIcon-root':{color:'inherit'}}}}><ListItemIcon sx={{minWidth:34}}>{item.icon}</ListItemIcon><ListItemText primary={item.title} primaryTypographyProps={{fontSize:13,fontWeight:menu===item.id?700:500}}/>{['reports','compare','documents'].includes(item.id)&&<Chip aria-hidden size="small" label="선택" sx={{height:18,fontSize:10,bgcolor:menu===item.id?'rgba(255,255,255,.18)':undefined,color:menu===item.id?'inherit':'text.secondary'}}/>}</ListItemButton>)}</List>
     <Typography variant="caption" color="text.secondary">분석·문서 처리는 이 PC에서 실행</Typography>
   </Stack>;
-  return <IntakeProvider connected={connected} studies={studies} selected={selectedStudy} onStudySelected={setSelectedStudy} onBusyChange={setStudySelectionLocked} onRefresh={()=>setAttempt(v=>v+1)} onSeriesSelected={handleSeriesSelected}>
+  return <CandidateDraftProvider><IntakeProvider connected={connected} studies={studies} selected={selectedStudy} onStudySelected={setSelectedStudy} onBusyChange={setStudySelectionLocked} onRefresh={()=>setAttempt(v=>v+1)} onSeriesSelected={handleSeriesSelected}>
     <AnalysisReviewProvider seriesId={selectedSeries?.seriesId||''}>
       <Box sx={{display:'flex',height:'100dvh',overflow:'hidden',bgcolor:'background.default'}}>
         <Box component="nav" aria-label="왼쪽 작업 탐색" sx={{display:{xs:'none',md:'block'},width:248,flexShrink:0,bgcolor:'#f8fbfd',borderRight:1,borderColor:'divider'}}>{navigation}</Box>
@@ -208,5 +209,5 @@ export default function App() {
         </Box>
       </Box>
     </AnalysisReviewProvider>
-  </IntakeProvider>;
+  </IntakeProvider></CandidateDraftProvider>;
 }

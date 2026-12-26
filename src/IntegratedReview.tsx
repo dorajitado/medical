@@ -6,6 +6,7 @@ import { ExpandMore, PlayArrow, VisibilityOutlined } from '@mui/icons-material';
 import { request } from './api';
 import { useIntake } from './IntakePanel';
 import type { FindingFocus } from './AnalysisReview';
+import { useCandidateDraft } from './CandidateDrafts';
 
 type Data = Record<string, any>;
 type Destination = 'home' | 'analysis' | 'viewer' | 'reports' | 'compare';
@@ -27,6 +28,7 @@ export default function IntegratedReview(props: Props) {
     <Paper variant="outlined" sx={{ p: { xs: 2, md: 2.5 } }}><Stack spacing={1.5}>
       <Typography variant="h6" component="h2">CT를 선택하고 확인할 내용을 살펴보세요</Typography>
       <Typography variant="body2" color="text.secondary">병원 소견서 없이 사용할 수 있습니다. AI가 제안한 부위와 실제 분석 범위를 정리하고 원본 영상에 연결합니다.</Typography>
+      <Stack direction="row" gap={1} flexWrap="wrap" aria-label="CT 검토 사용 순서"><Chip size="small" variant="outlined" label="1. CT 선택" /><Chip size="small" variant="outlined" label="2. 분석 범위 확인·실행" /><Chip size="small" variant="outlined" label="3. 후보 영상 확인·기록 저장" /></Stack>
       {!connected ? <Alert severity="warning">로컬 서버 연결을 확인해 주세요.</Alert> : !selectedStudy ? <Alert severity="info" action={<Button onClick={() => props.onNavigate('home')}>CT 등록·선택</Button>}>왼쪽에서 검사를 선택하거나 CT 폴더를 등록해 주세요.</Alert> : <>
         {detailLoading && <LinearProgress aria-label="CT 시리즈 확인 중" />}
         <Select displayEmpty value={selectedSeriesId} onChange={e => setSelectedSeriesId(e.target.value)} inputProps={{ 'aria-label': '종합 분석할 CT 시리즈' }} disabled={detailLoading}>
@@ -48,6 +50,7 @@ function CTContent({ seriesId, onNavigate, onFinding }: Props & { seriesId: stri
   const [error, setError] = useState(''), [planError, setPlanError] = useState(''), [message, setMessage] = useState('');
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [refresh, setRefresh] = useState(0), [planRefresh, setPlanRefresh] = useState(0);
   const [kind, setKind] = useState('all'), [page, setPage] = useState(1), [saveId, setSaveId] = useState('');
+  const [onlyPending, setOnlyPending] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
   const alive = useRef(true), editedSelection = useRef(false), previousProcessing = useRef(false), initialReview = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -118,7 +121,7 @@ function CTContent({ seriesId, onNavigate, onFinding }: Props & { seriesId: stri
   const progressColor = progressBatch?.status === 'completed' ? 'success' : progressBatch?.status === 'running' ? 'primary' : 'warning';
   const selectedSaveId = saved.some(s => s.id === saveId) ? saveId : saved[0]?.id || '';
   const active = view?.status === 'processing' || !!activeBatch;
-  const filtered = (view?.candidates || []).filter((c: Data) => kind === 'all' || c.kind === kind);
+  const filtered = (view?.candidates || []).filter((c: Data) => (kind === 'all' || c.kind === kind) && (!onlyPending || !c.user_review || ['not_reviewed','deferred'].includes(c.user_review.decision)));
   const pages = Math.max(1, Math.ceil(filtered.length / 4));
   useEffect(() => { setPage(p => Math.min(p, pages)); }, [pages]);
 
@@ -131,6 +134,7 @@ function CTContent({ seriesId, onNavigate, onFinding }: Props & { seriesId: stri
       {!plan && !planError && <LinearProgress aria-label="CT 분석 범위 확인 중" />}
       {plan && <>
         <Typography variant="body2">선택한 항목을 순서대로 실행합니다. 구조 분석은 위치 표시용이고, 후보 분석은 확인할 부위를 제안합니다.</Typography>
+        {plan.input_summary && <Typography variant="caption" color="text.secondary">선택 원본 {plan.input_summary.shape_xyz.join(' × ')} 복셀 · 간격 {plan.input_summary.spacing_xyz.map((n: number) => n.toFixed(3)).join(' × ')} mm</Typography>}
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' }, gap: 1 }}>
           {plan.models.map((m: Data) => <Box key={m.id}><FormControlLabel control={<Checkbox checked={models.includes(m.id)} disabled={busy || active || !m.eligible} onChange={(_, checked) => { editedSelection.current = true; setConfirmed(false); setModels(old => checked ? [...old, m.id] : old.filter(id => id !== m.id)); }} />} label={m.title} />
             <Typography variant="caption" display="block" color="text.secondary" sx={{ pl: 4 }}>{m.purpose}{!m.eligible && ` · ${m.reasons.join(' ')}`}</Typography></Box>)}
@@ -168,6 +172,7 @@ function CTContent({ seriesId, onNavigate, onFinding }: Props & { seriesId: stri
         <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap"><Chip size="small" color={view.status === 'available' ? 'info' : 'warning'} label={statuses[view.status]} /><Chip size="small" variant="outlined" label="진료 성능 검증 전" /></Stack>
         <Typography variant="h5" component="h2" data-testid="ct-review-headline">{view.headline}</Typography>
         <Typography variant="body2">{view.completed_models}개 분석 항목의 완료 결과를 반영했습니다. 제안 수에는 모델 간 중복이 포함될 수 있습니다.</Typography>
+        {!!view.candidates.length && <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap"><Chip variant="outlined" size="small" color={view.unreviewed_count ? 'warning' : 'default'} label={`아직 확인할 후보 ${view.unreviewed_count}건`} /><Typography variant="caption">저장한 검토 상태 기준</Typography>{view.unreviewed_count > 0 && <Button size="small" onClick={() => { setOnlyPending(true); setKind('all'); setPage(1); document.getElementById('ct-candidate-list')?.scrollIntoView({block:'start'}); }}>미확인 후보 보기</Button>}</Stack>}
         <Typography variant="caption" color="text.secondary">확인 범위는 결절·폐/심장 주위 액체 후보입니다. 폐색전·기흉·폐실질 이상·림프절 등은 이 화면에서 평가하지 않습니다.</Typography>
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3,minmax(0,1fr))' }, gap: 1 }}>
           {view.modules.map((m: Data) => <Paper key={m.kind} variant="outlined" sx={{ p: 1.5 }}><Typography fontWeight={700}>{m.title}</Typography><Typography variant="body2">{m.text}</Typography><Typography variant="caption" color="text.secondary">관련 분석 {m.completed_models}/{m.available_models}개 완료</Typography></Paper>)}
@@ -178,9 +183,11 @@ function CTContent({ seriesId, onNavigate, onFinding }: Props & { seriesId: stri
         </Stack></AccordionDetails></Accordion>
       </Stack></Paper>
 
-      {!!view.candidates.length && <Stack spacing={1.5}>
+      {!!view.candidates.length && <Stack spacing={1.5} id="ct-candidate-list">
         <Stack direction="row" justifyContent="space-between" gap={1} flexWrap="wrap"><Typography variant="h6" component="h2">원본 CT에서 확인할 후보</Typography><Select size="small" value={kind} onChange={e => { setKind(e.target.value); setPage(1); }} inputProps={{ 'aria-label': '확인 후보 종류' }}><MenuItem value="all">모든 후보</MenuItem>{view.modules.map((m: Data) => <MenuItem key={m.kind} value={m.kind}>{m.title}</MenuItem>)}</Select></Stack>
         <Typography variant="caption" color="text.secondary">위치와 계산값은 AI의 제안입니다. 모델 점수와 자세한 근거는 각 후보에서 펼쳐볼 수 있습니다.</Typography>
+        <FormControlLabel control={<Switch checked={onlyPending} onChange={(_,value) => {setOnlyPending(value);setPage(1);}} />} label="아직 확인할 후보만 보기" />
+        {!filtered.length && <Alert severity="info">현재 필터에 해당하는 후보가 없습니다. 분석 범위와 전체 후보를 확인하려면 필터를 해제하세요.</Alert>}
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' }, gap: 1.5 }}>
           {filtered.slice((page - 1) * 4, page * 4).map((candidate: Data) => <CandidateCard key={candidate.ref} candidate={candidate} studyId={view.study.id} disabled={busy} onSaved={() => setRefresh(v => v + 1)} onOpen={() => onFinding({ seriesId, runId: candidate.run_id, modelId: candidate.model_id, findingId: candidate.finding_id })} />)}
         </Box>
@@ -209,19 +216,26 @@ function CTContent({ seriesId, onNavigate, onFinding }: Props & { seriesId: stri
 /** The compact card keeps raw model IDs/scores and editing out of the default
  * reading path. Stored decisions are user records, never validated diagnoses. */
 function CandidateCard({ candidate: c, studyId, disabled, onOpen, onSaved }: { candidate: Data; studyId: string; disabled: boolean; onOpen: () => void; onSaved: () => void }) {
-  const [decision, setDecision] = useState(c.user_review?.decision || 'deferred'), [note, setNote] = useState(c.user_review?.note || '');
+  // Global workspace drafts are keyed by immutable source/run/finding identity.
+  // A report toggle or temporary fetch error can unmount this card safely.
+  const {draft, dirty, edit, clear} = useCandidateDraft(`${studyId}/${c.ref}`, {decision:c.user_review?.decision || 'deferred', note:c.user_review?.note || ''});
+  const {decision, note, revision} = draft;
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
-  const dirty = useRef(false), alive = useRef(true);
+  const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  useEffect(() => { if (!dirty.current) { setDecision(c.user_review?.decision || 'deferred'); setNote(c.user_review?.note || ''); } }, [c.user_review?.id]);
   async function save() {
     setBusy(true); setError('');
-    try { await request(`studies/${studyId}/reviews`, undefined, { target_type: 'finding', target_id: c.ref, decision, note, question: '' }, 'POST'); if (alive.current) { dirty.current = false; onSaved(); window.dispatchEvent(new Event('review-updated')); } }
+    try {
+      await request(`studies/${studyId}/reviews`, undefined, { target_type: 'finding', target_id: c.ref, decision, note, question: '' }, 'POST');
+      clear(revision); // Clear only the saved revision, even if this card unmounted.
+      if (alive.current) onSaved();
+      window.dispatchEvent(new Event('review-updated'));
+    }
     catch (e) { if (alive.current) setError(e instanceof Error ? e.message : '검토 저장 실패'); }
     finally { if (alive.current) setBusy(false); }
   }
   return <Paper variant="outlined" sx={{ p: 2, minWidth: 0 }} data-proposal-ref={c.ref}><Stack spacing={1}>
-    <Stack direction="row" gap={1} flexWrap="wrap"><Chip size="small" variant="outlined" label="영상 확인 후보" /><Chip size="small" label={reviewLabels[c.user_review?.decision || 'not_reviewed']} /></Stack>
+    <Stack direction="row" gap={1} flexWrap="wrap"><Chip size="small" variant="outlined" label="영상 확인 후보" /><Chip size="small" label={reviewLabels[c.user_review?.decision || 'not_reviewed']} />{dirty && <Chip size="small" color="warning" label="저장 전 초안" />}</Stack>
     <Typography variant="h6" component="h3">{c.title} · {c.location}</Typography>
     <Typography variant="body2">{c.explanation}</Typography><Typography variant="body2" fontWeight={700}>{c.measurement_text}</Typography>
     <Typography variant="caption" color="text.secondary">{c.model_title} · {c.slice_number}/{c.slice_count}번째 단면</Typography>
@@ -234,10 +248,11 @@ function CandidateCard({ candidate: c, studyId, disabled, onOpen, onSaved }: { c
       <Typography variant="caption">모델 점수 {c.score ?? '제공 없음'} · 악성 확률이 아니며 모델 간 평균하지 않습니다.</Typography>
       <Typography variant="caption" sx={{ overflowWrap: 'anywhere' }}>근거 {c.ref} · 원본 {c.source_instance_id} · LPS(mm) {c.representative_lps_mm.join(', ')}</Typography>
       <Button size="small" href={c.glossary_source} target="_blank" rel="noreferrer">용어 설명 출처</Button>
-      <Select size="small" value={decision} onChange={e => { dirty.current = true; setDecision(e.target.value); }} inputProps={{ 'aria-label': 'CT 후보 사용자 검토 상태' }}>{Object.entries(reviewLabels).map(([key, label]) => <MenuItem key={key} value={key}>{label}</MenuItem>)}</Select>
-      <TextField size="small" multiline label="CT 후보 검토 메모" value={note} onChange={e => { dirty.current = true; setNote(e.target.value); }} />
+      <Select size="small" value={decision} onChange={e => edit({decision:e.target.value})} inputProps={{ 'aria-label': 'CT 후보 사용자 검토 상태' }}>{Object.entries(reviewLabels).map(([key, label]) => <MenuItem key={key} value={key}>{label}</MenuItem>)}</Select>
+      <TextField size="small" multiline label="CT 후보 검토 메모" value={note} onChange={e => edit({note:e.target.value})} />
       <Typography variant="caption">사용자 검토 기록이며 진단 확정 표시가 아닙니다.</Typography>{error && <Alert severity="error">{error}</Alert>}
       <Button disabled={disabled || busy} onClick={save}>후보 검토 기록 저장</Button>
+      {dirty && <Button color="warning" disabled={busy} onClick={() => clear()}>저장 전 초안 버리기</Button>}
     </Stack></AccordionDetails></Accordion>
   </Stack></Paper>;
 }

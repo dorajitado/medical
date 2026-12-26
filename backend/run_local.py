@@ -1,6 +1,7 @@
 """Start the API and project-owned native imaging process, then stop owned children."""
 import subprocess
 import sys
+import socket
 from .native_imaging import ROOT, NativeImaging, configure, launch
 
 if __name__=='__main__':
@@ -8,6 +9,18 @@ if __name__=='__main__':
     api_process=None
     interrupted=False
     try:
+        # Check before launching imaging or the API. The lifespan lock provides
+        # the authoritative race-safe guard; this gives double-clicks a simple
+        # explanation and also protects an older API during an upgrade.
+        occupied = False
+        try:
+            with socket.create_connection(('127.0.0.1', 8000), timeout=1):
+                occupied = True
+        except OSError:
+            pass
+        if occupied:
+            print('8000 포트가 이미 사용 중입니다. 기존 앱 창을 확인해 주세요. 새 작업은 시작하지 않았습니다.', flush=True)
+            sys.exit(0)
         if (ROOT/'runtime'/'orthanc'/'Orthanc.exe').is_file():
             config=configure(ROOT/'data'/'imaging')
             if not NativeImaging(config).status()['ready']:

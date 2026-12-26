@@ -104,6 +104,7 @@ class CTReview(Workflow):
             models.append({'id': model, 'title': title, 'purpose': purpose, 'eligible': not reasons, 'reasons': reasons,
                            'configuration_version': CONFIGURATIONS[model]['version']})
         return {'series_id': series_id, 'study_id': series['study_id'], 'source': {k: source[k] for k in ['digest', 'shape_xyz', 'affine_ras']},
+                'input_summary': {'shape_xyz':source['shape_xyz'], 'spacing_xyz':source['info']['spacing_xyz']},
                 'models': models, 'limitations': LIMITATIONS, 'report_required': False}
 
     def start(self, series_id, model_ids, confirmed):

@@ -115,17 +115,34 @@ def pdf_bytes(summary):
             add(f"동일 검사 측정 차이: {m['difference'] if m['difference'] is not None else '계산 불가'} {m.get('unit') or ''}. 성장/이전 검사 변화가 아닙니다.")
     for comparison in summary.get('model_comparisons',[]):
         add('독립 결절 모델 검토 버전 '+comparison['id'],'heading')
+        if comparison.get('integrity_status')=='not_currently_verified':
+            add('현재 원본/산출물 검증에 실패했습니다. 이 과거 버전의 수치를 현재 근거로 표시하지 않습니다.');continue
         for group in comparison['payload']['groups']:
             for candidate in group:
                 add(f"{candidate['model_id']} | {candidate['ref']} | 모델 점수 {candidate.get('score')} (악성 확률 아님)",'small')
         for edge in comparison['payload']['edges']:add(f"[{edge['state']}] {edge['left']} ↔ {edge['right']} | {edge['reason']}",'small')
     for longitudinal in summary.get('longitudinal_reviews',[]):
         add('이전 검사 비교 버전 '+longitudinal['id'],'heading');p=longitudinal['payload']
+        if longitudinal.get('integrity_status')=='not_currently_verified':
+            add('현재 원본/산출물 검증에 실패했습니다. 이 과거 버전의 변화 수치를 표시하지 않습니다.');continue
         add(f"이전 {p['prior_study']['study_date']} → 현재 {p['current_study']['study_date']} | {p['days']}일 간격")
-        add(f"정합 {p['registration']['status']} | 기준점 RMS {p['registration']['rms_mm']} mm. 영상 자동 정렬·성장 판정 아님.")
+        rms=p['registration']['rms_mm']
+        add(f"정합 {p['registration']['status']} | 기준점 RMS {f'{rms:.3f}' if rms is not None else '미확인'} mm. 영상 자동 정렬·성장 판정 아님.")
+        alignment=p.get('alignment_review')
+        if alignment and alignment.get('confirmed'):
+            add('사용자 영상 정합 확인 단면: '+', '.join(str(z+1) for z in alignment['reviewed_slices']))
+            add('정합 검토 근거: '+alignment['note'])
+            add('현재/이전 입력 지문: '+alignment['source_hashes']['current']+' / '+alignment['source_hashes']['prior'],'small')
+            add('정합 검토는 표시한 단면에 대한 사용자 기록이며 진료 적용 인수가 아닙니다.','small')
+        else:
+            add('영상 정합 확인 전 기록입니다. 수동 기준점 적합만으로 변화 수치를 표시하지 않습니다.')
         for link in p['links']:
             add(f"연결 근거 {link['reason']} | {link['prior_ref']} → {link['current_ref']}",'small')
-            for field,change in link['changes'].items():add(f"{field}: {change['prior']} → {change['current']} | {change['status']} | 차이 {change['delta']}, 변화율 {change['percent']}%")
+            for field,change in link['changes'].items():
+                if not alignment or not alignment.get('confirmed'):continue
+                label='최대 너비(mm)' if field=='diameter_mm' else '분할 부피(mm³)'
+                display=lambda value:f'{value:.2f}' if value is not None else '미측정'
+                add(f"{label}: {display(change['prior'])} → {display(change['current'])} | {'비교 가능' if change['status']=='comparable' else '비교 불가'} | 차이 {display(change['delta'])}, 변화율 {display(change['percent'])}%")
     if summary.get('editorial'):
         add('로컬 문장 배치 정리 (원문 문구 보존)','heading')
         for clause in summary['editorial']['clauses']:

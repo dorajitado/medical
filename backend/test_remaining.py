@@ -95,7 +95,9 @@ class RemainingTests(unittest.TestCase):
 
     def test_model_comparison_retains_independent_scores_and_rejects_cross_input(self):
         monai=str(uuid4());source=self.analysis.result(self.runs[0]);source['model_id']='monai_nodule';source['findings'][0].update(score=.42,volume_mm3=None,diameter_mm=None)
-        folder=self.store.root/'analysis'/monai;folder.mkdir();(folder/'result.json').write_text(json.dumps(source));(folder/'metrics.json').write_text('{}')
+        folder=self.store.root/'analysis'/monai;folder.mkdir()
+        from .test_workflow import write_metadata_fixture_artifacts
+        write_metadata_fixture_artifacts(folder, source)
         with self.store.connect() as c:c.execute("INSERT INTO analysis_runs(id,series_id,model_id,status,stage,snapshot) VALUES (?,?,'monai_nodule','completed','completed','{}')",(monai,self.series))
         result=self.service.compare_models(self.study,[self.runs[0],monai]);p=result['payload'];self.assertEqual(p['groups'][1][0]['score'],.42);self.assertIsNone(p['groups'][0][0]['score']);self.assertEqual(len(p['edges']),1)
         edge=p['edges'][0];edge.update(state='confirmed',reason='synthetic same center');new=self.service.model_links(result['id'],[edge]);self.assertEqual(new['parent_id'],result['id'])
@@ -108,9 +110,11 @@ class RemainingTests(unittest.TestCase):
         old=self.analysis.result(runs[0]);old['findings'][0]['diameter_mm']=3.;(self.store.root/'analysis'/runs[0]/'result.json').write_text(json.dumps(old))
         links=[{'current_ref':self.runs[0]+'/synthetic-nodule-1','prior_ref':runs[0]+'/synthetic-nodule-1','confirmed':True,'reason':'known synthetic lesion'}]
         with self.assertRaises(ValueError):self.service.longitudinal(self.study,prior,self.runs[0],runs[0],links,False,[])
-        landmarks=[[[10,0,0],[0,0,0]],[[11,0,0],[1,0,0]],[[10,1,0],[0,1,0]]]
-        result=self.service.longitudinal(self.study,prior,self.runs[0],runs[0],links,True,landmarks)['payload']
-        self.assertEqual(result['days'],365);self.assertAlmostEqual(result['registration']['rms_mm'],0);np.testing.assert_allclose(np.array(result['registration']['matrix_lps'])[:3,3],[10,0,0],atol=1e-8)
+        landmarks=[[[10,0,0],[9,0,0]],[[11,0,0],[10,0,0]],[[10,1,0],[9,1,0]]]
+        version=self.service.longitudinal(self.study,prior,self.runs[0],runs[0],links,True,landmarks)
+        self.assertIsNone(version['payload']['links'][0]['changes']['diameter_mm']['delta'])
+        result=self.service.confirm_alignment(version['id'],True,'known synthetic image overlap',[1])['payload']
+        self.assertEqual(result['days'],365);self.assertAlmostEqual(result['registration']['rms_mm'],0);np.testing.assert_allclose(np.array(result['registration']['matrix_lps'])[:3,3],[1,0,0],atol=1e-8)
         self.assertEqual(result['links'][0]['changes']['diameter_mm']['percent'],100.)
         old['findings'][0]['diameter_method']='incompatible';(self.store.root/'analysis'/runs[0]/'result.json').write_text(json.dumps(old))
         result=self.service.longitudinal(self.study,prior,self.runs[0],runs[0],links,True,[])['payload'];self.assertIsNone(result['links'][0]['changes']['diameter_mm']['delta'])

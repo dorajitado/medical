@@ -29,12 +29,19 @@ class EvaluationInput(Input):
     payload:dict
 
 
+class AlignmentInput(Input):
+    confirmed:bool
+    note:str=Field(min_length=1,max_length=2000)
+    reviewed_slices:list[int]=Field(min_length=1,max_length=20)
+
+
 def create_extended_router(store,analysis):
     router=APIRouter(prefix='/api');service=ExtendedWorkflow(store,analysis)
     def call(function,*args):
         try:return function(*args)
         except KeyError:raise HTTPException(404,'대상 출처를 찾을 수 없습니다.')
         except (ValueError,TypeError) as e:raise HTTPException(422,str(e))
+        except OSError:raise HTTPException(422,'분석 원본/결과 파일을 확인할 수 없습니다. 완료된 비교로 취급하지 않습니다.')
 
     @router.post('/studies/{study_id}/model-comparisons',status_code=201)
     def compare(study_id:str,value:ModelInput):return call(service.compare_models,study_id,value.run_ids)
@@ -54,6 +61,12 @@ def create_extended_router(store,analysis):
     def prior_history(study_id:str):
         call(service.row,'studies',study_id)
         with store.connect() as c:return {'items':[{**dict(r),'payload':json.loads(r['payload'])} for r in c.execute('SELECT * FROM longitudinal_versions WHERE current_study=? ORDER BY created_at DESC,rowid DESC',(study_id,))]}
+
+    @router.get('/longitudinal/{identifier}/preview')
+    def alignment_preview(identifier:str,z:int|None=None):return call(service.alignment_preview,identifier,z)
+
+    @router.post('/longitudinal/{identifier}/confirm-alignment',status_code=201)
+    def alignment_confirm(identifier:str,value:AlignmentInput):return call(service.confirm_alignment,identifier,value.confirmed,value.note,value.reviewed_slices)
 
     @router.post('/studies/{study_id}/evaluation-cases',status_code=201)
     def evaluation(study_id:str,value:EvaluationInput):return call(service.evaluation_case,study_id,value.split,value.reference_source,value.reviewer,value.payload)

@@ -1,4 +1,4 @@
-"""Local CT intake and manually entered report storage. No inference yet."""
+"""Local CT analysis/review API with source-preserving optional report context."""
 from contextlib import asynccontextmanager
 import asyncio
 import json
@@ -21,6 +21,7 @@ from .workflow_api import create_workflow_router
 from .maintenance_api import create_maintenance_router
 from .extended_api import create_extended_router
 from .ct_review_api import create_ct_review_router
+from .workspace_lock import WorkspaceLock
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED_ORIGINS = {'http://127.0.0.1:5173', 'http://localhost:5173', 'http://127.0.0.1:8000', 'http://localhost:8000'}
@@ -65,12 +66,19 @@ def create_app(data_dir: Path = ROOT / 'data', allowed_origins: set[str] | None 
     analysis = AnalysisManager(store, enabled=analysis_enabled)
     @asynccontextmanager
     async def lifespan(app):
-        store.initialize()
+        ownership = WorkspaceLock(data_dir)
         try:
+            # Migration/restart recovery must not run while another API owns
+            # the DB, even when Uvicorn later fails to bind its HTTP port.
+            ownership.acquire()
+            store.initialize()
             yield
         finally:
-            await run_in_threadpool(analysis.close)
-    app = FastAPI(title='Chest Review Local API', version='0.7.0', lifespan=lifespan)
+            try:
+                await run_in_threadpool(analysis.close)
+            finally:
+                ownership.release()
+    app = FastAPI(title='Chest Review Local API', version='0.8.0', lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost'])
     app.include_router(create_workflow_router(store,analysis))
     app.include_router(create_maintenance_router(store,imaging))
